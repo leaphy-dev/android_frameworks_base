@@ -1017,12 +1017,9 @@ static jobject Image_getHardwareBuffer(JNIEnv* env, jobject thiz) {
 }
 
 #ifdef TARGET_SHIPS_OPLUS_CAM
-// OnePlus camera (APS) extension. Mirrors stock libandroid_runtime's
-// nativeGetOplusHardwareBuffer: hands back a HardwareBuffer whose native object is a
-// heap-allocated sp<GraphicBuffer> holder (NOT an AHardwareBuffer*), constructed via the
-// HardwareBuffer(long, boolean) ctor which skips AHardwareBuffer-based size/finalizer setup.
-// The OnePlus camera SDK reads mNativeObject expecting this sp<GraphicBuffer> layout; the
-// standard getHardwareBuffer() layout makes APS read a malformed camera_metadata size.
+// OnePlus camera (APS) extension. Delegates to Image_getHardwareBuffer() whose
+// GraphicBufferWrapper shares the exact { sp<GraphicBuffer> } layout expected by
+// OPlus APS while keeping NativeAllocationRegistry cleanup intact (no DMA-BUF leak).
 static jobject Image_getOplusHardwareBuffer(JNIEnv* env, jobject thiz) {
     BufferItem* buffer = Image_getBufferItem(env, thiz);
     if (buffer == nullptr || buffer->mGraphicBuffer == nullptr) {
@@ -1030,17 +1027,7 @@ static jobject Image_getOplusHardwareBuffer(JNIEnv* env, jobject thiz) {
                 "Image is not initialized");
         return NULL;
     }
-    static jclass sHbClass = nullptr;
-    static jmethodID sHbHolderCtor = nullptr;
-    if (sHbClass == nullptr) {
-        jclass c = env->FindClass("android/hardware/HardwareBuffer");
-        sHbClass = (jclass) env->NewGlobalRef(c);
-        sHbHolderCtor = env->GetMethodID(sHbClass, "<init>", "(JZ)V");
-    }
-    // Strong-ref'd holder; lifetime owned by the OnePlus APS side (matches stock behavior).
-    sp<GraphicBuffer>* holder = new sp<GraphicBuffer>(buffer->mGraphicBuffer);
-    return env->NewObject(sHbClass, sHbHolderCtor,
-            reinterpret_cast<jlong>(holder), JNI_TRUE);
+    return Image_getHardwareBuffer(env, thiz);
 }
 #endif  // TARGET_SHIPS_OPLUS_CAM
 #endif

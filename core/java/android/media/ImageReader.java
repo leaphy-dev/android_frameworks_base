@@ -1292,10 +1292,9 @@ public class ImageReader implements AutoCloseable {
             return nativeGetHardwareBuffer();
         }
 
-        // OnePlus camera (APS) extension: returns a HardwareBuffer whose native object is an
-        // sp<GraphicBuffer> holder (the layout APS expects for the picture_metadata stream),
-        // not an AHardwareBuffer. The OnePlus camera SDK calls this reflectively; without it
-        // the SDK falls back to getHardwareBuffer() and APS reads a malformed metadata size.
+        // OnePlus camera (APS) extension: returns a standard NativeAllocationRegistry-managed
+        // HardwareBuffer via nativeGetOplusHardwareBuffer() -> Image_getHardwareBuffer(), whose
+        // GraphicBufferWrapper shares the exact { sp<GraphicBuffer> } layout expected by OPlus APS.
         public HardwareBuffer getOplusHardwareBuffer() {
             throwISEIfImageIsInvalid();
             return nativeGetOplusHardwareBuffer();
