@@ -167,6 +167,22 @@ interface IActivityTaskManager {
     ActivityTaskManager.RootTaskInfo getFocusedRootTaskInfo();
     Rect getTaskBounds(int taskId);
 
+    /** [extras] 小窗：进入/退出浮窗（bounds 为屏幕坐标物理矩形） */
+    void setFloatingWindow(int taskId, in Rect bounds, boolean enter);
+
+    /** [extras] 当前所有浮窗任务（供 SystemUI 轮询） */
+    int[] getFloatingTaskIds();
+
+    /** [extras] 某浮窗的物理矩形 */
+    Rect getFloatingBounds(int taskId);
+
+    /** [extras] 拖动/缩放后更新物理矩形 */
+    void updateFloatingBounds(int taskId, in Rect bounds);
+
+    /** [extras] 退出浮窗 */
+    void exitFloating(int taskId);
+
+
     /** Focuses the top task on a display if it isn't already focused. Used for Recents. */
     void focusTopTask(int displayId);
 

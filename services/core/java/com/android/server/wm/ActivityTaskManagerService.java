@@ -2387,6 +2387,85 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
         return rect;
     }
 
+    // [extras] 小窗控制入口（Launcher / adb 调用）
+    @Override
+    public void setFloatingWindow(int taskId, Rect bounds, boolean enter) {
+        enforceTaskPermission("setFloatingWindow()");
+        final long ident = Binder.clearCallingIdentity();
+        try {
+            synchronized (mGlobalLock) {
+                final Task task = mRootWindowContainer.anyTaskForId(taskId,
+                        MATCH_ATTACHED_TASK_OR_RECENT_TASKS);
+                if (task == null) {
+                    return;
+                }
+                if (enter) {
+                    FloatingWindowController.get().enterFloating(taskId, bounds);
+                } else {
+                    FloatingWindowController.get().exitFloating(taskId);
+                }
+                FloatingWindowController.get().onTaskSteadyState(task);
+            }
+        } finally {
+            Binder.restoreCallingIdentity(ident);
+        }
+    }
+
+    // [extras] 小窗：当前所有浮窗任务
+    @Override
+    public int[] getFloatingTaskIds() {
+        enforceTaskPermission("getFloatingTaskIds()");
+        return FloatingWindowController.get().getFloatingTaskIds();
+    }
+
+    // [extras] 小窗：某任务的物理矩形
+    @Override
+    public Rect getFloatingBounds(int taskId) {
+        enforceTaskPermission("getFloatingBounds()");
+        return FloatingWindowController.get().getFloatingBounds(taskId);
+    }
+
+    // [extras] 小窗：更新物理矩形
+    @Override
+    public void updateFloatingBounds(int taskId, Rect bounds) {
+        enforceTaskPermission("updateFloatingBounds()");
+        final long ident = Binder.clearCallingIdentity();
+        try {
+            synchronized (mGlobalLock) {
+                FloatingWindowController.get().updateBounds(taskId, bounds);
+                final Task task = mRootWindowContainer.anyTaskForId(taskId,
+                        MATCH_ATTACHED_TASK_OR_RECENT_TASKS);
+                if (task != null) {
+                    FloatingWindowController.get().onTaskSteadyState(task);
+                }
+            }
+        } finally {
+            Binder.restoreCallingIdentity(ident);
+        }
+    }
+
+    // [extras] 小窗：退出浮窗
+    @Override
+    public void exitFloating(int taskId) {
+        enforceTaskPermission("exitFloating()");
+        final long ident = Binder.clearCallingIdentity();
+        try {
+            synchronized (mGlobalLock) {
+                final Task task = mRootWindowContainer.anyTaskForId(taskId,
+                        MATCH_ATTACHED_TASK_OR_RECENT_TASKS);
+                FloatingWindowController.get().exitFloating(taskId);
+                if (task != null) {
+                    FloatingWindowRegistry.get().releaseTask(task);
+                }
+            }
+        } finally {
+            Binder.restoreCallingIdentity(ident);
+        }
+    }
+
+
+
+
     /**
      * Sets the locusId for a particular activity.
      *

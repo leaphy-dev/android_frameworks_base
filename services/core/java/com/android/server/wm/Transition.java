@@ -1847,7 +1847,10 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
         mController.updateAnimatingState();
 
         invokeTransitionEndedListeners();
-    }
+    
+        // [extras] 小窗：过渡结束后权威重施
+        FloatingWindowController.get().onTransitionFinished(this);
+}
 
     private void reportFullscreenRequestFallbackResult() {
         if (mPendingFullscreenRequest == null) {
@@ -2312,7 +2315,10 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
             mController.mTransitionTracer.logSentTransition(this, mLogger.mInfo);
         }
         removeStartingWindowIfAny();
-    }
+    
+        // [extras] 小窗：变换并入过渡提交事务
+        FloatingWindowController.get().onTransitionTransactionReady(this, transaction);
+}
 
     private void removeStartingWindowIfAny() {
         // Skip if player is not enabled.

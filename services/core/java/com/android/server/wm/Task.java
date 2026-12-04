@@ -2366,7 +2366,10 @@ class Task extends TaskFragment {
             // placed properly when always on top state changes.
             taskDisplayArea.positionChildAt(POSITION_TOP, this, false /* includingParents */);
         }
-    }
+    
+        // [extras] 小窗：配置变化后重施表面缩放
+        FloatingWindowController.get().onTaskConfigurationChanged(this);
+}
 
     void resolveLeafTaskOnlyOverrideConfigs(Configuration newParentConfig, Rect previousBounds) {
         if (!isLeafTask()) {
@@ -2572,7 +2575,10 @@ class Task extends TaskFragment {
         }
         transaction.setWindowCrop(mSurfaceControl, width, height);
         mLastSurfaceSize.set(width, height);
-    }
+    
+        // [extras] 小窗：把变换并入尺寸更新事务
+        FloatingWindowController.get().onTaskUpdateSurfaceSize(this, transaction);
+}
 
     @Override
     public void writeIdentifierToProto(ProtoOutputStream proto, long fieldId) {
@@ -3445,7 +3451,10 @@ class Task extends TaskFragment {
             mTaskInputSink.applyChangesToSurfaceIfChanged(getPendingTransaction());
         }
         super.prepareSurfaces();
-    }
+    
+        // [extras] 小窗：每帧兜底重施（动画中内部会跳过）
+        FloatingWindowController.get().onTaskSteadyState(this);
+}
 
     /**
      * Fills in a {@link TaskInfo} with information from this task. Note that the base intent in the
@@ -6528,7 +6537,10 @@ class Task extends TaskFragment {
                 .setWindowCrop(mSurfaceControl, null)
                 .setShadowRadius(mSurfaceControl, 0)
                 .setCornerRadius(mSurfaceControl, 0);
-    }
+    
+        // [extras] 小窗：WM 重置表面后重施，避免残影
+        FloatingWindowController.get().onTaskSteadyState(this);
+}
 
     private void updateSurfaceBounds() {
         updateSurfaceSize(getSyncTransaction());
