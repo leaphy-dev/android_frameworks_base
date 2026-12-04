@@ -1,15 +1,14 @@
 /*
  * frameworks/base/services/core/java/com/android/server/wm/FloatingWindowController.java
- * [extras] 小窗控制器（system_server 侧，移植自 MiFreeForm FreeformBackend/FreeformSurfaceMath）
+ * Floating window controller running in system_server.
  *
- * 能力：
- *   - enterFloating(taskId, physicalRect)：把小窗任务的表面按 physicalRect 缩放并居中
- *     （任务自身 configuration 仍是原尺寸 → 应用不重排，内容保持原大小）
- *   - updateBounds(taskId, physicalRect)：拖动/缩放时更新物理矩形
- *   - exitFloating(taskId)：还原矩阵/位移/crop/圆角
- *   - 过渡参与：把稳态变换并入 Transition 提交事务与 finish 事务（避免残影/错位）
- *
- * 反射全部替换为直接成员访问（同类包内可见），见 staging/NOTES.md 的映射表。
+ *   - enterFloating(taskId, physicalRect): scales the task surface into physicalRect and
+ *     keeps it centered; the task's own configuration is left untouched, so the app does
+ *     not re-lay out
+ *   - updateBounds(taskId, physicalRect): updates the physical rect while dragging
+ *   - exitFloating(taskId): restores transform, position, crop and rounded corners
+ *   - transition hooks: folds the steady-state transform into the transition commit and
+ *     finish transactions to avoid stale transforms and one-frame jumps
  */
 package com.android.server.wm;
 
@@ -30,14 +29,13 @@ final class FloatingWindowController {
         return sInstance;
     }
 
-    /** taskId → 物理矩形（屏幕坐标，含标题栏之外的窗口内容区） */
+    /** Task id to physical bounds in screen coordinates. */
     private final Map<Integer, Rect> mPhysicalBounds = new HashMap<>();
     private final Map<Integer, Float> mCornerRadius = new HashMap<>();
 
     private FloatingWindowController() {
     }
 
-    // ---------------------------------------------------------------- 对外 API
 
     void enterFloating(int taskId, Rect physicalBounds) {
         if (physicalBounds == null || physicalBounds.isEmpty()) {
@@ -79,9 +77,8 @@ final class FloatingWindowController {
         android.util.Slog.i(TAG, "exitFloating task=" + taskId);
     }
 
-    // ---------------------------------------------------------------- Task 锚点
 
-    /** Task.onConfigurationChanged 之后 */
+    /** Called after Task.onConfigurationChanged. */
     void onTaskConfigurationChanged(Task task) {
         if (task == null || !isFloating(task.mTaskId)) {
             return;
@@ -89,7 +86,7 @@ final class FloatingWindowController {
         FloatingWindowRegistry.get().onTaskSteadyState(task);
     }
 
-    /** Task.updateSurfaceSize(transaction) 内 */
+    /** Called from Task.updateSurfaceSize(transaction). */
     void onTaskUpdateSurfaceSize(Task task, SurfaceControl.Transaction transaction) {
         if (task == null || !isFloating(task.mTaskId)) {
             return;
@@ -97,7 +94,7 @@ final class FloatingWindowController {
         FloatingWindowRegistry.get().onTaskUpdateSurfaceSize(task, transaction);
     }
 
-    /** Task.resetSurfaceControlTransforms / prepareSurfaces 之后 */
+    /** Called after Task.resetSurfaceControlTransforms or Task.prepareSurfaces. */
     void onTaskSteadyState(Task task) {
         if (task == null || !isFloating(task.mTaskId)) {
             return;
@@ -105,7 +102,7 @@ final class FloatingWindowController {
         FloatingWindowRegistry.get().onTaskSteadyState(task);
     }
 
-    /** 任务被移除时 */
+    /** Called when the task is removed. */
     void onTaskRemoved(Task task) {
         if (task == null) {
             return;
@@ -113,11 +110,11 @@ final class FloatingWindowController {
         exitFloating(task.mTaskId);
     }
 
-    // ---------------------------------------------------------------- 过渡参与（S2）
 
     /**
-     * Transition.onTransactionReady 之后：把小窗任务的稳态变换写进过渡的提交事务，
-     * 让位置/缩放随过渡原子提交，不再从外部与过渡抢表面。
+     * After Transition.onTransactionReady: write the steady-state transform of floating
+     * tasks into the transition's commit transaction so position and scale are committed
+     * atomically with the transition instead of racing it from the outside.
      */
     void onTransitionTransactionReady(Transition transition, SurfaceControl.Transaction transaction) {
         if (transition == null || transaction == null) {
@@ -133,8 +130,9 @@ final class FloatingWindowController {
     }
 
     /**
-     * Transition.finishTransition 之后：WM 的 finish 事务会 resetSurfaceTransform（矩阵归位），
-     * 这里权威重施一次，避免"过渡结束回到未缩放状态"。
+     * After Transition.finishTransition: the transition's finish transaction resets
+     * surface transforms, so re-apply ours authoritatively to avoid falling back to the
+     * unscaled state when the transition ends.
      */
     void onTransitionFinished(Transition transition) {
         if (transition == null) {
@@ -149,7 +147,6 @@ final class FloatingWindowController {
         }
     }
 
-    // ---------------------------------------------------------------- 查询（供 SystemUI 轮询）
 
     int[] getFloatingTaskIds() {
         synchronized (mPhysicalBounds) {

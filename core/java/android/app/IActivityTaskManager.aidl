@@ -167,19 +167,23 @@ interface IActivityTaskManager {
     ActivityTaskManager.RootTaskInfo getFocusedRootTaskInfo();
     Rect getTaskBounds(int taskId);
 
-    /** [extras] 小窗：进入/退出浮窗（bounds 为屏幕坐标物理矩形） */
+    /**
+     * Enters or exits floating window mode for {@code taskId}.
+     *
+     * @param bounds physical screen rect; ignored when {@code enter} is false
+     */
     void setFloatingWindow(int taskId, in Rect bounds, boolean enter);
 
-    /** [extras] 当前所有浮窗任务（供 SystemUI 轮询） */
+    /** Returns the ids of tasks currently shown as floating windows. */
     int[] getFloatingTaskIds();
 
-    /** [extras] 某浮窗的物理矩形 */
+    /** Returns the physical bounds of a floating task, or null if it is not floating. */
     Rect getFloatingBounds(int taskId);
 
-    /** [extras] 拖动/缩放后更新物理矩形 */
+    /** Updates the physical bounds while the user drags or resizes the window. */
     void updateFloatingBounds(int taskId, in Rect bounds);
 
-    /** [extras] 退出浮窗 */
+    /** Leaves floating window mode for the given task. */
     void exitFloating(int taskId);
 
 

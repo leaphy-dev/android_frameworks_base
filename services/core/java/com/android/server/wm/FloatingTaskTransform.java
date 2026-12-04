@@ -1,12 +1,14 @@
 /*
  * frameworks/base/services/core/java/com/android/server/wm/FloatingTaskTransform.java
- * [extras] 小窗任务表面变换（移植自 MiFreeForm FreeformSurfaceMath + applyTaskTransform）
+ * Surface transform used to render a task as a floating window.
  *
- * 原理：应用按自己的"逻辑尺寸"(spoofed) 布局并渲染到 task surface；
- *       我们把这个 surface 用 matrix 缩放到小窗的"物理矩形"(physical) 并居中，
- *       crop 到 spoofed，从而实现「窗口大小变化而内容不重排」。
+ * The app keeps laying out against its own (spoofed) size and renders into the task
+ * surface. We scale that surface to the physical floating rect around its center and
+ * crop it to the spoofed size, so the content is never re-laid out when the window
+ * is resized.
  *
- * 必须放在 com.android.server.wm 包内：SurfaceControl 等成员是包内/受保护可见。
+ * Lives in com.android.server.wm because SurfaceControl members used here are
+ * package-private or protected.
  */
 package com.android.server.wm;
 
@@ -18,7 +20,7 @@ final class FloatingTaskTransform {
     private FloatingTaskTransform() {
     }
 
-    /** 一次变换的参数：等比缩放 + 居中偏移 */
+    /** Uniform scale plus a translation that keeps the surface centered. */
     static final class Transform {
         float scale;
         float positionX;
@@ -26,10 +28,11 @@ final class FloatingTaskTransform {
     }
 
     /**
-     * 物理矩形与逻辑矩形做等比缩放（取较小比例）并居中。
+     * Computes a uniform scale (the smaller of the two axis ratios) that fits the
+     * spoofed size into the physical rect, keeping it centered.
      *
-     * @param physical 小窗在屏幕上的实际区域
-     * @param spoofed  应用自己认为的窗口尺寸（Configuration.windowConfiguration.bounds）
+     * @param physical on-screen rect of the floating window
+     * @param spoofed  window size the app laid out against
      */
     static Transform compute(Rect physical, Rect spoofed) {
         if (physical == null || spoofed == null) {
@@ -57,7 +60,7 @@ final class FloatingTaskTransform {
         return t;
     }
 
-    /** 施加：matrix 缩放 + 位置 + crop + 圆角 */
+    /** Applies scale, position, crop and rounded corners. */
     static void apply(SurfaceControl.Transaction tx, SurfaceControl sc, Transform t,
             Rect spoofed, boolean clearCrop, float cornerRadiusDp) {
         if (tx == null || sc == null || t == null || spoofed == null) {
@@ -74,8 +77,9 @@ final class FloatingTaskTransform {
     }
 
     /**
-     * 释放：恢复单位矩阵/零位移/无 crop/零圆角，并恢复客户端自绘圆角开关。
-     * 与 WM `Transition.resetSurfaceTransform` 的语义对齐，避免"回全屏仍是缩放残影"。
+     * Restores the identity transform, no crop and no rounded corners, and resets the
+     * client-drawn rounded-corner flag. Mirrors {@code Transition.resetSurfaceTransform}
+     * so returning to fullscreen does not leave stale scaling behind.
      */
     static void release(SurfaceControl.Transaction tx, SurfaceControl sc) {
         if (tx == null || sc == null) {
@@ -88,7 +92,7 @@ final class FloatingTaskTransform {
         tx.toggleClientDrawnRoundedCornersOpt(sc, true);
     }
 
-    /** 触摸坐标映射用的反比例（1/scale） */
+    /** Inverse scale, used to map touch coordinates. */
     static float inputScale(float surfaceScale) {
         return surfaceScale > 0f ? 1f / surfaceScale : 1f;
     }

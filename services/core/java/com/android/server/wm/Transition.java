@@ -1848,7 +1848,7 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
 
         invokeTransitionEndedListeners();
     
-        // [extras] 小窗：过渡结束后权威重施
+        // Re-apply the floating window transform once the transition finishes.
         FloatingWindowController.get().onTransitionFinished(this);
 }
 
@@ -2316,7 +2316,7 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
         }
         removeStartingWindowIfAny();
     
-        // [extras] 小窗：变换并入过渡提交事务
+        // Fold the floating window transform into the transition's commit transaction.
         FloatingWindowController.get().onTransitionTransactionReady(this, transaction);
 }
 

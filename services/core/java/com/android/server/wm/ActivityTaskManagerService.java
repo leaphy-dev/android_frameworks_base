@@ -2387,7 +2387,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
         return rect;
     }
 
-    // [extras] 小窗控制入口（Launcher / adb 调用）
+    // Floating window entry points.
     @Override
     public void setFloatingWindow(int taskId, Rect bounds, boolean enter) {
         enforceTaskPermission("setFloatingWindow()");
@@ -2411,21 +2411,21 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
         }
     }
 
-    // [extras] 小窗：当前所有浮窗任务
+    // Floating window: ids of all floating tasks.
     @Override
     public int[] getFloatingTaskIds() {
         enforceTaskPermission("getFloatingTaskIds()");
         return FloatingWindowController.get().getFloatingTaskIds();
     }
 
-    // [extras] 小窗：某任务的物理矩形
+    // Floating window: physical bounds of a task.
     @Override
     public Rect getFloatingBounds(int taskId) {
         enforceTaskPermission("getFloatingBounds()");
         return FloatingWindowController.get().getFloatingBounds(taskId);
     }
 
-    // [extras] 小窗：更新物理矩形
+    // Floating window: update physical bounds.
     @Override
     public void updateFloatingBounds(int taskId, Rect bounds) {
         enforceTaskPermission("updateFloatingBounds()");
@@ -2444,7 +2444,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
         }
     }
 
-    // [extras] 小窗：退出浮窗
+    // Floating window: leave floating mode.
     @Override
     public void exitFloating(int taskId) {
         enforceTaskPermission("exitFloating()");

@@ -1,13 +1,14 @@
 /*
  * frameworks/base/services/core/java/com/android/server/wm/FloatingWindowRegistry.java
- * [extras] 小窗任务登记表 + 变换重施（移植自 MiFreeForm FreeformBackend 的稳态逻辑）
+ * Registry of floating tasks and the transforms applied to their surfaces.
  *
- * 职责（刻意收敛，先做 S1）：
- *   1) 登记"哪些任务是小窗"以及它的物理矩形
- *   2) 在 WM 的锚点上对任务表面施加/释放矩阵变换
- *   3) 动画中跳过 + 延迟重试（避免与过渡抢表面）
+ * Responsibilities:
+ *   1) track which tasks are floating together with their physical bounds
+ *   2) apply and release the surface transform at the WM anchor points
+ *   3) skip while a transition runs and retry afterwards, so we never race the
+ *      transition for the same surface
  *
- * 不做：输入变换（S3）、过渡事务参与（S2）、宿主 UI（S4）。
+ * Touch mapping and host UI live in other components.
  */
 package com.android.server.wm;
 
@@ -44,7 +45,6 @@ final class FloatingWindowRegistry {
     private FloatingWindowRegistry() {
     }
 
-    // ------------------------------------------------------------ 登记
 
     void add(int taskId, Rect physical, float cornerRadiusDp) {
         final Entry e = new Entry();
@@ -85,9 +85,8 @@ final class FloatingWindowRegistry {
         }
     }
 
-    // ------------------------------------------------------------ 锚点入口
 
-    /** Task 锚点：配置变化 / 表面尺寸重置 / prepareSurfaces 后调用 */
+    /** Task anchor: called after configuration change, surface size reset or prepareSurfaces. */
     void onTaskSteadyState(Task task) {
         if (task == null || !contains(task.mTaskId)) {
             return;
@@ -99,7 +98,7 @@ final class FloatingWindowRegistry {
         applyTransform(task, task.getSyncTransaction());
     }
 
-    /** Task 锚点：updateSurfaceSize(transaction) 内调用，直接写进同一事务（过渡原子性） */
+    /** Task anchor: called inside updateSurfaceSize(transaction); writes into that transaction. */
     void onTaskUpdateSurfaceSize(Task task, SurfaceControl.Transaction transaction) {
         if (task == null || !contains(task.mTaskId) || transaction == null) {
             return;
@@ -107,7 +106,7 @@ final class FloatingWindowRegistry {
         applyTransform(task, transaction);
     }
 
-    /** 释放：任务退出小窗时调用（务必用缓存的 Task 对象，RunningTaskInfo 上没有 surface） */
+    /** Releases the transform when a task leaves floating mode; needs the cached Task. */
     void releaseTask(Task task) {
         if (task == null) {
             return;
@@ -120,7 +119,6 @@ final class FloatingWindowRegistry {
         }
     }
 
-    // ------------------------------------------------------------ 变换
 
     private void applyTransform(Task task, SurfaceControl.Transaction tx) {
         final Entry e = entry(task.mTaskId);
@@ -140,7 +138,6 @@ final class FloatingWindowRegistry {
         clearPending(task.mTaskId);
     }
 
-    // ------------------------------------------------------------ 动画中的延迟重试
 
     private void scheduleReassert(Task task) {
         final int taskId = task.mTaskId;

@@ -2367,7 +2367,7 @@ class Task extends TaskFragment {
             taskDisplayArea.positionChildAt(POSITION_TOP, this, false /* includingParents */);
         }
     
-        // [extras] 小窗：配置变化后重施表面缩放
+        // Re-apply the floating window transform after a configuration change.
         FloatingWindowController.get().onTaskConfigurationChanged(this);
 }
 
@@ -2576,7 +2576,7 @@ class Task extends TaskFragment {
         transaction.setWindowCrop(mSurfaceControl, width, height);
         mLastSurfaceSize.set(width, height);
     
-        // [extras] 小窗：把变换并入尺寸更新事务
+        // Apply the floating window transform in the same transaction as the size update.
         FloatingWindowController.get().onTaskUpdateSurfaceSize(this, transaction);
 }
 
@@ -3452,7 +3452,7 @@ class Task extends TaskFragment {
         }
         super.prepareSurfaces();
     
-        // [extras] 小窗：每帧兜底重施（动画中内部会跳过）
+        // Re-apply per frame; skipped internally while a transition is running.
         FloatingWindowController.get().onTaskSteadyState(this);
 }
 
@@ -6538,7 +6538,7 @@ class Task extends TaskFragment {
                 .setShadowRadius(mSurfaceControl, 0)
                 .setCornerRadius(mSurfaceControl, 0);
     
-        // [extras] 小窗：WM 重置表面后重施，避免残影
+        // Re-apply after WM resets surface transforms to avoid stale scaling.
         FloatingWindowController.get().onTaskSteadyState(this);
 }
 

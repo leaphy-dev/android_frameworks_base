@@ -77,7 +77,7 @@ public class SystemUIService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        // [extras] 小窗浮层（SystemUI 侧装饰）
+        // Floating window decorations owned by SystemUI.
         com.android.systemui.floatingwindow.FloatingWindowShellController.start(this);
 
         // Start all of SystemUI

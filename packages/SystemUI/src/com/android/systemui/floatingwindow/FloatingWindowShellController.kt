@@ -1,14 +1,16 @@
 /*
  * frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/floatingwindow/FloatingWindowShellController.kt
- * [extras] 小窗浮层（SystemUI/Shell 侧）
+ * Decorations and gestures for floating windows.
  *
- * 职责：只做"装饰与手势"，不做任务缩放（那是 WMS 的 FloatingWindowController）
- *   - 监听 WMS 通知：onFloatingEntered / BoundsChanged / Exited
- *   - 在浮窗上画：顶部抓手（拖动）、右上「⋯/×」、右下缩放角
- *   - 拖动/缩放时回调 IActivityTaskManager.updateFloatingBounds()
- *   - 关闭时回调 exitFloating() + removeTask()
+ * This class only draws the chrome and translates gestures into window manager calls;
+ * scaling the task itself is handled by FloatingWindowController in system_server.
  *
- * 自包含实现（不依赖 Dagger）：通过 companion start(context) 幂等注册。
+ *  - polls the window manager for the current floating task set
+ *  - draws a drag handle, a button pill and a resize corner on top of each window
+ *  - forwards drags and resizes to {@code IActivityTaskManager.updateFloatingBounds()}
+ *  - closes a window through {@code exitFloating()} followed by {@code removeTask()}
+ *
+ * Self-contained: registered once from SystemUIService, no Dagger involvement.
  */
 package com.android.systemui.floatingwindow
 
@@ -43,7 +45,7 @@ class FloatingWindowShellController private constructor(private val context: Con
         @Volatile
         private var sInstance: FloatingWindowShellController? = null
 
-        /** 幂等启动；由 Shell 初始化时调用 */
+        /** Registers the controller once; called during SystemUI startup. */
         @JvmStatic
         fun start(context: Context) {
             if (sInstance != null) return
@@ -76,14 +78,14 @@ class FloatingWindowShellController private constructor(private val context: Con
     private val known = HashSet<Int>()
 
     private fun register() {
-        // 轮询 WMS 的浮窗状态（避免新增 AIDL 回调接口）
+        // Poll instead of using a callback: a new AIDL interface would have to be
+        // added to the frozen framework AIDL surface.
         val tick = object : Runnable {
             override fun run() {
                 try {
                     val atm = ActivityTaskManager.getService()
                     val ids = atm.getFloatingTaskIds()
                     val now = ids?.toHashSet() ?: HashSet()
-                    // 新出现
                     for (id in now) {
                         if (!known.contains(id)) {
                             val b = atm.getFloatingBounds(id) ?: continue
@@ -94,7 +96,6 @@ class FloatingWindowShellController private constructor(private val context: Con
                             updateChrome(id, Rect(b))
                         }
                     }
-                    // 已消失
                     val gone = known.filter { !now.contains(it) }
                     for (id in gone) {
                         removeChrome(id)
@@ -110,12 +111,10 @@ class FloatingWindowShellController private constructor(private val context: Con
         Slog.i(TAG, "polling started")
     }
 
-    // ---------------------------------------------------------------- 装饰
 
     private fun addChrome(taskId: Int, bounds: Rect) {
         if (entries.containsKey(taskId)) return
 
-        // 顶部抓手
         val grabber = FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 setColor(0x66FFFFFF.toInt())
@@ -125,7 +124,6 @@ class FloatingWindowShellController private constructor(private val context: Con
         val grabLp = overlayLp(dp(GRAB_W_DP), dp(GRAB_H_DP), "floating-grab-$taskId")
         grabber.setOnTouchListener(MoveTouch(taskId, bounds))
 
-        // 右上按钮
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -153,7 +151,6 @@ class FloatingWindowShellController private constructor(private val context: Con
         val buttons = FrameLayout(context).apply { addView(row) }
         val btnLp = overlayLp(dp(BTN_W_DP), dp(BTN_H_DP), "floating-btns-$taskId")
 
-        // 右下缩放角
         val cornerView = FrameLayout(context).apply {
             addView(TextView(context).apply {
                 text = "\u25E2"
@@ -227,7 +224,6 @@ class FloatingWindowShellController private constructor(private val context: Con
             setTitle(title)
         }
 
-    // ---------------------------------------------------------------- 手势
 
     private inner class MoveTouch(private val taskId: Int, private val bounds: Rect) :
         View.OnTouchListener {
@@ -250,7 +246,7 @@ class FloatingWindowShellController private constructor(private val context: Con
                     val top = startTop + (e.rawY - downY).toInt()
                     bounds.set(left, top, left + bounds.width(), top + bounds.height())
                     position(entries[taskId] ?: return true)
-                    // 局部跟手，WMS 侧节流更新
+                    // Move locally for responsiveness; throttled update to WM.
                     thumbUpdate(taskId, bounds)
                     return true
                 }
@@ -298,7 +294,7 @@ class FloatingWindowShellController private constructor(private val context: Con
         }
     }
 
-    /** 拖动中的粗略同步（WMS 会做最终精确施加） */
+    /** Coarse sync while dragging; the window manager applies the final transform. */
     private var lastThumbAt = 0L
     private fun thumbUpdate(taskId: Int, bounds: Rect) {
         val now = System.currentTimeMillis()
@@ -321,7 +317,7 @@ class FloatingWindowShellController private constructor(private val context: Con
         val dm = context.resources.displayMetrics
         val b = e.bounds
         if (b.width() >= dm.widthPixels - 2 && b.height() >= dm.heightPixels - 2) {
-            // 还原：回到 80%×60% 居中
+            // Restore to the default centered 80% x 60% rect.
             val w = dm.widthPixels * 8 / 10
             val h = dm.heightPixels * 6 / 10
             val left = (dm.widthPixels - w) / 2
