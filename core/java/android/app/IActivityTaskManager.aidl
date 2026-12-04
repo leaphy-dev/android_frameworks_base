@@ -167,26 +167,6 @@ interface IActivityTaskManager {
     ActivityTaskManager.RootTaskInfo getFocusedRootTaskInfo();
     Rect getTaskBounds(int taskId);
 
-    /**
-     * Enters or exits floating window mode for {@code taskId}.
-     *
-     * @param bounds physical screen rect; ignored when {@code enter} is false
-     */
-    void setFloatingWindow(int taskId, in Rect bounds, boolean enter);
-
-    /** Returns the ids of tasks currently shown as floating windows. */
-    int[] getFloatingTaskIds();
-
-    /** Returns the physical bounds of a floating task, or null if it is not floating. */
-    Rect getFloatingBounds(int taskId);
-
-    /** Updates the physical bounds while the user drags or resizes the window. */
-    void updateFloatingBounds(int taskId, in Rect bounds);
-
-    /** Leaves floating window mode for the given task. */
-    void exitFloating(int taskId);
-
-
     /** Focuses the top task on a display if it isn't already focused. Used for Recents. */
     void focusTopTask(int displayId);
 

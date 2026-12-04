@@ -2366,10 +2366,7 @@ class Task extends TaskFragment {
             // placed properly when always on top state changes.
             taskDisplayArea.positionChildAt(POSITION_TOP, this, false /* includingParents */);
         }
-    
-        // Re-apply the floating window transform after a configuration change.
-        FloatingWindowController.get().onTaskConfigurationChanged(this);
-}
+    }
 
     void resolveLeafTaskOnlyOverrideConfigs(Configuration newParentConfig, Rect previousBounds) {
         if (!isLeafTask()) {
@@ -2575,10 +2572,7 @@ class Task extends TaskFragment {
         }
         transaction.setWindowCrop(mSurfaceControl, width, height);
         mLastSurfaceSize.set(width, height);
-    
-        // Apply the floating window transform in the same transaction as the size update.
-        FloatingWindowController.get().onTaskUpdateSurfaceSize(this, transaction);
-}
+    }
 
     @Override
     public void writeIdentifierToProto(ProtoOutputStream proto, long fieldId) {
@@ -3451,10 +3445,7 @@ class Task extends TaskFragment {
             mTaskInputSink.applyChangesToSurfaceIfChanged(getPendingTransaction());
         }
         super.prepareSurfaces();
-    
-        // Re-apply per frame; skipped internally while a transition is running.
-        FloatingWindowController.get().onTaskSteadyState(this);
-}
+    }
 
     /**
      * Fills in a {@link TaskInfo} with information from this task. Note that the base intent in the
@@ -6537,10 +6528,7 @@ class Task extends TaskFragment {
                 .setWindowCrop(mSurfaceControl, null)
                 .setShadowRadius(mSurfaceControl, 0)
                 .setCornerRadius(mSurfaceControl, 0);
-    
-        // Re-apply after WM resets surface transforms to avoid stale scaling.
-        FloatingWindowController.get().onTaskSteadyState(this);
-}
+    }
 
     private void updateSurfaceBounds() {
         updateSurfaceSize(getSyncTransaction());

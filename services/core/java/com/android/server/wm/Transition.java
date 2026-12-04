@@ -1847,10 +1847,7 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
         mController.updateAnimatingState();
 
         invokeTransitionEndedListeners();
-    
-        // Re-apply the floating window transform once the transition finishes.
-        FloatingWindowController.get().onTransitionFinished(this);
-}
+    }
 
     private void reportFullscreenRequestFallbackResult() {
         if (mPendingFullscreenRequest == null) {
@@ -2315,10 +2312,7 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
             mController.mTransitionTracer.logSentTransition(this, mLogger.mInfo);
         }
         removeStartingWindowIfAny();
-    
-        // Fold the floating window transform into the transition's commit transaction.
-        FloatingWindowController.get().onTransitionTransactionReady(this, transaction);
-}
+    }
 
     private void removeStartingWindowIfAny() {
         // Skip if player is not enabled.
