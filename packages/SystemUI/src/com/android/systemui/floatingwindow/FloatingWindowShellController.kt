@@ -16,46 +16,30 @@
 
 package com.android.systemui.floatingwindow
 
+import android.app.ActivityManager
 import android.app.ActivityTaskManager
-import android.app.TaskInfo
+import android.app.TaskStackListener
 import android.app.WindowConfiguration
 import android.content.Context
-import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.widget.FrameLayout
-import android.widget.TextView
-import android.window.TaskStackListener
+import android.view.SurfaceControl
+import android.window.WindowContainerToken
 
 /**
- * Chrome and gestures for freeform tasks.
+ * Orchestrates floating windows: it discovers freeform tasks, adopts them into the organizer root
+ * task, keeps the chrome in sync and forwards gestures to the window manager.
  *
- * Tasks are real freeform windows: the window manager owns their bounds, the app re-lays
- * out when they change and touch input reaches the app directly. This controller only adds
- * a drag handle, a close button and a resize corner on top of every freeform task, and
- * forwards gestures to ActivityTaskManager.resizeTask() / removeTask().
+ * The class is intentionally thin: task management lives in [FloatingWindowOrganizer], views and
+ * gestures in [FloatingWindowChrome], geometry and colors in [FloatingWindowStyle].
  */
 class FloatingWindowShellController private constructor(private val context: Context) {
 
     companion object {
         private const val TAG = "FloatingWindowShell"
-        private const val GRAB_W_DP = 64
-        private const val GRAB_H_DP = 6
-        private const val CLOSE_DP = 34
-        private const val CORNER_DP = 36
-        private const val MIN_W_DP = 280
-        private const val MIN_H_DP = 320
-        private const val EDGE_INSET_DP = 6
-        private const val POLL_MS = 2000L
-        private const val RESIZE_THROTTLE_MS = 16L
 
         @Volatile
         private var sInstance: FloatingWindowShellController? = null
@@ -73,25 +57,45 @@ class FloatingWindowShellController private constructor(private val context: Con
         }
     }
 
-    private val wm = context.getSystemService(WindowManager::class.java)
+    private class SessionState(
+        val chrome: FloatingWindowChrome.Session,
+        var token: WindowContainerToken?,
+        var leash: SurfaceControl?,
+        var lastResizeAt: Long,
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val entries = HashMap<Int, Entry>()
+    private val style = FloatingWindowStyle(context)
+    private val sessions = HashMap<Int, SessionState>()
+    private val adopted = HashSet<Int>()
+
+    private val chrome = FloatingWindowChrome(context, style, object : FloatingWindowChrome.Callbacks {
+        override fun onMove(taskId: Int, bounds: Rect) = resize(taskId, bounds, false)
+        override fun onMoveFinished(taskId: Int, bounds: Rect) = resize(taskId, bounds, true)
+        override fun onResize(taskId: Int, bounds: Rect) = resize(taskId, bounds, false)
+        override fun onResizeFinished(taskId: Int, bounds: Rect) = resize(taskId, bounds, true)
+        override fun onRestore(taskId: Int) = restore(taskId)
+        override fun onClose(taskId: Int) = close(taskId)
+        override fun onSurfaceReady(taskId: Int) = embed(taskId)
+    })
+
+    private val organizer = FloatingWindowOrganizer(context,
+        object : FloatingWindowOrganizer.Callbacks {
+            override fun onLeashAvailable(taskInfo: ActivityManager.RunningTaskInfo,
+                                          leash: SurfaceControl) {
+                onLeash(taskInfo, leash)
+            }
+
+            override fun onLeashLost(taskId: Int) {
+                destroy(taskId)
+            }
+
+            override fun onTaskChanged(taskInfo: ActivityManager.RunningTaskInfo) {
+                onTaskInfoChanged(taskInfo)
+            }
+        }, mainHandler)
 
     private val atm get() = ActivityTaskManager.getService()
-
-    private class Entry(val taskId: Int) {
-        var bounds = Rect()
-        var grabber: FrameLayout? = null
-        var close: FrameLayout? = null
-        var corner: FrameLayout? = null
-        var grabLp: WindowManager.LayoutParams? = null
-        var closeLp: WindowManager.LayoutParams? = null
-        var cornerLp: WindowManager.LayoutParams? = null
-        var dragging = false
-        var lastResizeAt = 0L
-    }
-
-    private fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).toInt()
 
     private fun register() {
         try {
@@ -103,28 +107,40 @@ class FloatingWindowShellController private constructor(private val context: Con
 
         try {
             atm.registerTaskStackListener(object : TaskStackListener() {
-                override fun onTaskStackChanged() = refresh()
-                override fun onTaskMovedToFront(taskInfo: TaskInfo?) = refresh()
-                override fun onTaskRemoved(taskId: Int) = removeChrome(taskId)
-                override fun onTaskDescriptionChanged(taskInfo: TaskInfo?) = refresh()
+                override fun onTaskStackChanged() = postRefresh()
+                override fun onTaskMovedToFront(taskInfo: ActivityManager.RunningTaskInfo?) =
+                    postRefresh()
+                override fun onTaskRemoved(taskId: Int) = mainHandler.post { destroy(taskId) }
+                override fun onTaskDescriptionChanged(taskInfo: ActivityManager.RunningTaskInfo?) =
+                    postRefresh()
             })
         } catch (t: Throwable) {
             Log.w(TAG, "cannot register task stack listener", t)
         }
 
-        val tick = object : Runnable {
+        mainHandler.post(object : Runnable {
             override fun run() {
                 refresh()
-                mainHandler.postDelayed(this, POLL_MS)
+                mainHandler.postDelayed(this, style.pollMs)
             }
-        }
-        mainHandler.post(tick)
+        })
+
+        organizer.start()
         Log.i(TAG, "started")
+    }
+
+    private fun postRefresh() {
+        mainHandler.post { refresh() }
+    }
+
+    private fun isFloatingTask(taskInfo: ActivityManager.RunningTaskInfo): Boolean {
+        return taskInfo.configuration.windowConfiguration.windowingMode
+            == WindowConfiguration.WINDOWING_MODE_FREEFORM
     }
 
     private fun refresh() {
         val tasks = try {
-            atm.getTasks(Int.MAX_VALUE, false)
+            atm.getTasks(Int.MAX_VALUE, false, false, -1)
         } catch (t: Throwable) {
             Log.w(TAG, "getTasks failed", t)
             return
@@ -132,213 +148,124 @@ class FloatingWindowShellController private constructor(private val context: Con
 
         val alive = HashSet<Int>()
         for (task in tasks) {
-            if (task.windowingMode != WindowConfiguration.WINDOWING_MODE_FREEFORM) continue
+            if (!isFloatingTask(task)) continue
+            if (organizer.isRootTask(task.taskId)) continue
             alive.add(task.taskId)
-            val entry = entries[task.taskId]
-            if (entry == null) {
-                addChrome(task.taskId, Rect(task.bounds))
-            } else if (!entry.dragging && entry.bounds != task.bounds) {
-                moveChrome(entry, Rect(task.bounds))
+
+            if (!adopted.contains(task.taskId)) {
+                if (organizer.isReady) organizer.adopt(task)
+                continue
             }
-        }
-        for (id in entries.keys.toList()) {
-            if (!alive.contains(id)) removeChrome(id)
-        }
-    }
 
-    private fun layoutParams(w: Int, h: Int): WindowManager.LayoutParams {
-        return WindowManager.LayoutParams(
-            w, h,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        }
-    }
-
-    private fun addChrome(taskId: Int, bounds: Rect) {
-        if (entries.containsKey(taskId)) return
-
-        val entry = Entry(taskId)
-        entry.bounds = Rect(bounds)
-
-        entry.grabber = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(GRAB_H_DP).toFloat() / 2
-                setColor(0x99FFFFFF.toInt())
-            }
-        }
-        entry.close = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(CLOSE_DP).toFloat() / 2
-                setColor(0xCC202124.toInt())
-            }
-            addView(TextView(context).apply {
-                text = "\u00d7"
-                textSize = 18f
-                setTextColor(0xFFFFFFFF.toInt())
-                gravity = Gravity.CENTER
-            }, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        }
-        entry.corner = FrameLayout(context)
-
-        entry.grabLp = layoutParams(dp(GRAB_W_DP), dp(GRAB_H_DP))
-        entry.closeLp = layoutParams(dp(CLOSE_DP), dp(CLOSE_DP))
-        entry.cornerLp = layoutParams(dp(CORNER_DP), dp(CORNER_DP))
-
-        attachDrag(entry, entry.grabber!!)
-        attachResize(entry, entry.corner!!)
-        entry.close!!.setOnClickListener {
-            try {
-                atm.removeTask(taskId)
-            } catch (t: Throwable) {
-                Log.w(TAG, "removeTask($taskId) failed", t)
+            val state = sessions[task.taskId]
+            val bounds = task.configuration.windowConfiguration.bounds
+            if (state == null) {
+                val session = chrome.attach(task.taskId, Rect(bounds))
+                sessions[task.taskId] = SessionState(session, task.token, null, 0L)
+                embed(task.taskId)
+            } else {
+                state.token = task.token
+                if (!chrome.isDragging(state.chrome) && state.chrome.bounds != bounds) {
+                    chrome.update(state.chrome, Rect(bounds))
+                    embed(task.taskId)
+                }
             }
         }
 
-        try {
-            wm.addView(entry.grabber, entry.grabLp)
-            wm.addView(entry.close, entry.closeLp)
-            wm.addView(entry.corner, entry.cornerLp)
-            entries[taskId] = entry
-            positionChrome(entry, bounds)
-        } catch (t: Throwable) {
-            Log.w(TAG, "addChrome($taskId) failed", t)
-            removeChrome(taskId)
+        for (taskId in sessions.keys.toList()) {
+            if (!alive.contains(taskId)) destroy(taskId)
+        }
+        for (taskId in adopted.toList()) {
+            if (!alive.contains(taskId)) adopted.remove(taskId)
         }
     }
 
-    private fun positionChrome(entry: Entry, r: Rect) {
-        val inset = dp(EDGE_INSET_DP)
-        entry.grabLp?.let {
-            it.x = r.left + (r.width() - dp(GRAB_W_DP)) / 2
-            it.y = maxOf(r.top - dp(GRAB_H_DP), 0)
+    private fun onLeash(taskInfo: ActivityManager.RunningTaskInfo, leash: SurfaceControl) {
+        val taskId = taskInfo.taskId
+        if (organizer.isRootTask(taskId)) return
+        if (!isFloatingTask(taskInfo)) return
+
+        val state = sessions[taskId]
+        if (state == null) {
+            val bounds = taskInfo.configuration.windowConfiguration.bounds
+            val session = chrome.attach(taskId, Rect(bounds))
+            sessions[taskId] = SessionState(session, taskInfo.token, leash, 0L)
+        } else {
+            state.leash = leash
+            state.token = taskInfo.token
         }
-        entry.closeLp?.let {
-            it.x = r.right - dp(CLOSE_DP) - inset
-            it.y = r.top + inset
+        organizer.applyCornerStyle(leash, style.cornerRadius, style.shadowRadius)
+        embed(taskId)
+        refresh()
+    }
+
+    private fun onTaskInfoChanged(taskInfo: ActivityManager.RunningTaskInfo) {
+        val taskId = taskInfo.taskId
+        if (!isFloatingTask(taskInfo)) {
+            destroy(taskId)
+            return
         }
-        entry.cornerLp?.let {
-            it.x = r.right - dp(CORNER_DP)
-            it.y = r.bottom - dp(CORNER_DP)
-        }
-        try {
-            entry.grabLp?.let { wm.updateViewLayout(entry.grabber, it) }
-            entry.closeLp?.let { wm.updateViewLayout(entry.close, it) }
-            entry.cornerLp?.let { wm.updateViewLayout(entry.corner, it) }
-        } catch (t: Throwable) {
-            Log.w(TAG, "positionChrome failed", t)
+        val state = sessions[taskId] ?: return
+        state.token = taskInfo.token
+        state.leash?.let { leash ->
+            val bounds = taskInfo.configuration.windowConfiguration.bounds
+            val sv = state.chrome.surfaceView ?: return
+            val parent = try { sv.surfaceControl } catch (t: Throwable) { null } ?: return
+            organizer.embed(leash, parent, bounds.width(), bounds.height(),
+                style.cornerRadius, style.shadowRadius)
         }
     }
 
-    private fun moveChrome(entry: Entry, r: Rect) {
-        entry.bounds = Rect(r)
-        positionChrome(entry, r)
+    private fun embed(taskId: Int) {
+        val state = sessions[taskId] ?: return
+        val leash = state.leash ?: return
+        val sv = state.chrome.surfaceView ?: return
+        val parent = try { sv.surfaceControl } catch (t: Throwable) { null } ?: return
+        val bounds = state.chrome.bounds
+        organizer.embed(leash, parent, bounds.width(), bounds.height(),
+            style.cornerRadius, style.shadowRadius)
     }
 
-    private fun removeChrome(taskId: Int) {
-        val entry = entries.remove(taskId) ?: return
-        try {
-            entry.grabber?.let { wm.removeView(it) }
-            entry.close?.let { wm.removeView(it) }
-            entry.corner?.let { wm.removeView(it) }
-        } catch (t: Throwable) {
-            Log.w(TAG, "removeChrome($taskId) failed", t)
-        }
-    }
-
-    private fun attachDrag(entry: Entry, handle: View) {
-        var startRawX = 0f
-        var startRawY = 0f
-        var startRect = Rect()
-
-        handle.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startRawX = ev.rawX
-                    startRawY = ev.rawY
-                    startRect = Rect(entry.bounds)
-                    entry.dragging = true
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val r = Rect(startRect)
-                    r.offset((ev.rawX - startRawX).toInt(), (ev.rawY - startRawY).toInt())
-                    clampToDisplay(r)
-                    moveChrome(entry, r)
-                    requestResize(entry, r)
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    entry.dragging = false
-                    requestResize(entry, entry.bounds, force = true)
-                    true
-                }
-                else -> false
-            }
-        }
-    }
-
-    private fun attachResize(entry: Entry, handle: View) {
-        var startRawX = 0f
-        var startRawY = 0f
-        var startRect = Rect()
-
-        handle.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startRawX = ev.rawX
-                    startRawY = ev.rawY
-                    startRect = Rect(entry.bounds)
-                    entry.dragging = true
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val r = Rect(startRect)
-                    r.right = maxOf(r.left + dp(MIN_W_DP),
-                        startRect.right + (ev.rawX - startRawX).toInt())
-                    r.bottom = maxOf(r.top + dp(MIN_H_DP),
-                        startRect.bottom + (ev.rawY - startRawY).toInt())
-                    clampToDisplay(r)
-                    moveChrome(entry, r)
-                    requestResize(entry, r)
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    entry.dragging = false
-                    requestResize(entry, entry.bounds, force = true)
-                    true
-                }
-                else -> false
-            }
-        }
-    }
-
-    private fun clampToDisplay(r: Rect) {
-        val dm = context.resources.displayMetrics
-        val w = r.width()
-        val h = r.height()
-        if (r.left < 0) r.offsetTo(0, r.top)
-        if (r.top < 0) r.offsetTo(r.left, 0)
-        if (r.right > dm.widthPixels) r.offsetTo(dm.widthPixels - w, r.top)
-        if (r.bottom > dm.heightPixels) r.offsetTo(r.left, dm.heightPixels - h)
-    }
-
-    private fun requestResize(entry: Entry, rect: Rect, force: Boolean = false) {
+    private fun resize(taskId: Int, bounds: Rect, force: Boolean) {
+        val state = sessions[taskId] ?: return
         val now = System.currentTimeMillis()
-        if (!force && now - entry.lastResizeAt < RESIZE_THROTTLE_MS) return
-        entry.lastResizeAt = now
-        entry.bounds = Rect(rect)
+        if (!force && now - state.lastResizeAt < style.resizeThrottleMs) return
+        state.lastResizeAt = now
         try {
-            atm.resizeTask(entry.taskId, rect, ActivityTaskManager.RESIZE_MODE_USER_FORCED)
+            atm.resizeTask(taskId, bounds, ActivityTaskManager.RESIZE_MODE_USER_FORCED)
         } catch (t: Throwable) {
-            Log.w(TAG, "resizeTask(${entry.taskId}) failed", t)
+            Log.w(TAG, "resizeTask($taskId) failed", t)
         }
+    }
+
+    private fun close(taskId: Int) {
+        try {
+            atm.removeTask(taskId)
+        } catch (t: Throwable) {
+            Log.w(TAG, "removeTask($taskId) failed", t)
+        }
+    }
+
+    private fun restore(taskId: Int) {
+        val state = sessions[taskId] ?: return
+        val token = state.token
+        val dm = context.resources.displayMetrics
+        val full = Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        if (token != null) {
+            organizer.restoreToFullscreen(token, full)
+        } else {
+            try {
+                atm.resizeTask(taskId, full, ActivityTaskManager.RESIZE_MODE_USER_FORCED)
+            } catch (t: Throwable) {
+                Log.w(TAG, "restore resize failed", t)
+            }
+        }
+        Log.i(TAG, "restore task $taskId to fullscreen")
+        mainHandler.postDelayed({ destroy(taskId) }, style.restoreGraceMs)
+    }
+
+    private fun destroy(taskId: Int) {
+        adopted.remove(taskId)
+        sessions.remove(taskId)?.let { chrome.detach(it.chrome) }
     }
 }
