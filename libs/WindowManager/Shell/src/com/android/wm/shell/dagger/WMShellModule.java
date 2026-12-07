@@ -551,8 +551,6 @@ public abstract class WMShellModule {
                 splitScreenController);
     }
 
-
-
     //
     // Splitscreen
     //
@@ -1729,21 +1727,8 @@ public abstract class WMShellModule {
             Optional<FreeformFallbackTransitionHandler> freeformFallbackTransitionHandler,
             DesktopState desktopState
     ) {
-        if (desktopState.canEnterDesktopModeOrShowAppHandle()) {
-            return Optional.of(
-                    new FreeformFallbackTransitionObserver(
-                            transitions,
-                            mainScopeImmediate,
-                            pinnedLayerController,
-                            desktopTasksControllerLazy,
-                            desktopUserRepositories,
-                            desksOrganizer,
-                            desksController,
-                            desktopConfig,
-                            freeformFallbackTransitionHandler
-                    )
-            );
-        }
+        // EXTRA(floating-window): standalone phone freeform tasks must not be forced into a
+        // desktop desk when the desktop experience itself is unavailable.
         return Optional.empty();
     }
 
@@ -2361,4 +2346,5 @@ public abstract class WMShellModule {
         return new InteractiveTasksTransitionObserver(shellInit, transitions,
                 shellTaskOrganizer);
     }
+
 }

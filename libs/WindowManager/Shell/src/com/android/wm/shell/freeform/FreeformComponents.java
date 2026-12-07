@@ -51,6 +51,8 @@ public class FreeformComponents {
      * not enabled
      */
     public static boolean requiresFreeformComponents(DesktopState desktopState) {
-        return desktopState.isFreeformEnabled() || desktopState.overridesShowAppHandle();
+        // EXTRA(floating-window): freeform tasks need the upstream Shell organizer and window
+        // decoration even when the full desktop-mode experience is disabled.
+        return true;
     }
 }

@@ -106,6 +106,17 @@ public class FreeformTaskListener implements ShellTaskOrganizer.TaskListener,
         state.mLeash = leash;
         mTasks.put(taskInfo.taskId, state);
 
+        // Some phone freeform launches are reported without an OPEN transition. In that case
+        // FreeformTaskTransitionObserver cannot create the upstream WindowDecoration, so use the
+        // same ViewModel contract directly and commit its start transaction immediately.
+        if (taskInfo.getWindowingMode() == WINDOWING_MODE_FREEFORM && taskInfo.isVisible) {
+            final SurfaceControl.Transaction startT = new SurfaceControl.Transaction();
+            final SurfaceControl.Transaction finishT = new SurfaceControl.Transaction();
+            if (mWindowDecorationViewModel.onTaskOpening(taskInfo, leash, startT, finishT)) {
+                startT.apply();
+            }
+        }
+
     }
 
     @Override
